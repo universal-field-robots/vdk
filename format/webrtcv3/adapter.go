@@ -60,7 +60,17 @@ type Options struct {
 	PortMin uint16
 	// PortMin is an optional maximum (inclusive) ephemeral UDP port range for the ICEServers connections
 	PortMax uint16
+	// DisconnectTimeout is an optional time without any traffic from the viewer
+	// before its connection is treated as disconnected and closed. 0 keeps the
+	// pion default (5 seconds).
+	DisconnectTimeout time.Duration
 }
+
+// pion defaults for the ICE timeouts not set through Options.
+const (
+	defaultICEFailedTimeout     = 25 * time.Second
+	defaultICEKeepaliveInterval = 2 * time.Second
+)
 
 func NewMuxer(options Options) *Muxer {
 	tmp := Muxer{Options: options, ClientACK: time.NewTimer(time.Second * 20), StreamACK: time.NewTimer(time.Second * 20), streams: make(map[int8]*Stream)}
@@ -100,6 +110,16 @@ func (element *Muxer) NewPeerConnection(configuration webrtc.Configuration) (*we
 	if len(element.Options.ICECandidates) > 0 {
 		s.SetNAT1To1IPs(element.Options.ICECandidates, webrtc.ICECandidateTypeHost)
 		log.Println("Set ICECandidates", element.Options.ICECandidates)
+	}
+	if d := element.Options.DisconnectTimeout; d > 0 {
+		// SetICETimeouts sets all three values, and 0 disables a check, so pass
+		// pion's defaults for the other two. Keepalive (extra traffic sent when
+		// no media is flowing) stays below the disconnect timeout.
+		keepalive := defaultICEKeepaliveInterval
+		if keepalive > d/2 {
+			keepalive = d / 2
+		}
+		s.SetICETimeouts(d, defaultICEFailedTimeout, keepalive)
 	}
 	api := webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithInterceptorRegistry(i), webrtc.WithSettingEngine(s))
 	return api.NewPeerConnection(configuration)
